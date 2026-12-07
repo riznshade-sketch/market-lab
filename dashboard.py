@@ -65,3 +65,33 @@ per_ticker["behind"] = per_ticker["latest_date"] != latest
 st.dataframe(per_ticker.rename(columns={"ticker": "Stock", "rows_stored": "Rows",
                                         "latest_date": "Latest day", "behind": "Behind?"}),
              hide_index=True, width="stretch")
+
+
+st.subheader("What the reversal strategy would pick now (demonstration only)")
+st.caption(
+    "Monthly reversal: rank stocks by how much they fell over the chosen number of months and "
+    "list the 5 biggest losers. This idea passed on two large Indian stock lists but failed on "
+    "mid-sized Indian and US stocks, so it is NOT ready for real money. Not financial advice."
+)
+
+lookback = st.selectbox("Months to look back", [1, 2, 3, 4], index=3)
+
+px = query("SELECT date, ticker, adj_close FROM prices")
+px["date"] = pd.to_datetime(px["date"])
+wide = px.pivot(index="date", columns="ticker", values="adj_close").sort_index()
+monthly = wide.groupby(wide.index.to_period("M")).last()
+
+if len(monthly) <= lookback:
+    st.warning("Not enough history for this lookback yet.")
+else:
+    change = monthly.pct_change(lookback, fill_method=None).iloc[-1].dropna()
+    picks = change.sort_values().head(5)
+    table = pd.DataFrame({
+        "Stock": picks.index,
+        f"Change over {lookback} months (%)": (picks.values * 100).round(1),
+    })
+    st.dataframe(table, hide_index=True, width="stretch")
+    st.caption(
+        f"Based on prices up to {wide.index.max().date()}. The strategy acts on month-end "
+        "prices, so a mid-month list is a preview, not an instruction."
+    )
