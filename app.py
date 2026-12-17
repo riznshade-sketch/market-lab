@@ -206,6 +206,8 @@ IDEAS = [
      "0 of 3. It cut the worst fall but earned 4 to 6 points a year less than holding", "Rejected"),
     ("Trend rule on a 4-asset mix", "Same rule on Nifty, gold, S&P 500 and the dollar, all in rupees.",
      "0 of 3. About 3 to 4 points a year behind holding all four", "Rejected"),
+    ("Buy stocks near their high", "Each month hold the 5 stocks closest to their own highest price of the last 3 to 12 months.",
+     "0 of 4. Earned 2 to 6% a year against 16 to 17% for all stocks; random picks did better in about 9 of 10 trials", "Rejected"),
     ("Monthly reversal", "Buy the 5 stocks that fell the most over the last few months, hold one month.",
      "Passed on two large Indian lists, failed on mid-sized Indian and US stocks. Demonstration only", "Mixed"),
 ]
