@@ -1,4 +1,4 @@
-"""market-lab app, step 5: a side menu with Overview (with an update button), Picks, Paper log, Strategy lab and Options calculator pages.
+"""market-lab app, step 6: a side menu with Overview (with an update button), Picks, Paper log, Strategy lab, Options calculator and Forex pages.
 Run with:  streamlit run app.py
 It only reads market.db and cannot place orders. The old dashboard.py is unchanged.
 """
@@ -148,7 +148,6 @@ def picks():
 
 # Lot sizes in force from 2025-12-30 (from HANDOFF.md research; check the NSE site before relying on them).
 LOT = {"Nifty 50": 65, "Bank Nifty": 30, "FinNifty": 60, "Midcap Select": 120}
-BUDGET = 1000
 BROKERAGE = 20  # Dhan, flat per order; taxes and other charges are NOT included
 
 
@@ -180,17 +179,45 @@ def options_calc():
     m1, m2, m3 = st.columns(3)
     m1.metric("One lot is", f"{lot} units")
     m2.metric("Premium for one lot" if kind != "Buy a future" else "Contract value", f"₹{(cost if kind != 'Buy a future' else level * lot):,.0f}")
-    m3.metric("Your budget", f"₹{BUDGET:,}")
-    if kind.startswith("Buy") and kind != "Buy a future" and cost > BUDGET:
-        st.error(f"One lot costs ₹{cost:,.0f}, more than your ₹{BUDGET:,} budget. You cannot place this trade.")
-    elif kind.startswith("Sell") or kind == "Buy a future":
-        st.error("Selling options and trading futures need margin of lakhs of rupees, far above a ₹1,000 budget, "
+    m3.metric("Brokerage, open and close", f"₹{2 * BROKERAGE}")
+    if kind.startswith("Sell") or kind == "Buy a future":
+        st.error("Selling options and trading futures need margin of lakhs of rupees, "
                  "and selling options can lose many times the premium received.")
     st.line_chart(pd.DataFrame({"Index level at expiry": [round(x) for x in xs], "Profit or loss (₹)": ys}),
                   x="Index level at expiry", y="Profit or loss (₹)")
     st.caption(f"Profit or loss at expiry for one lot, after ₹{2 * BROKERAGE} brokerage for opening and closing. "
                "STT, exchange fees, GST and tax are not included, so real results are lower. "
                f"Worst case on this chart: ₹{min(ys):,.0f}. Best case on this chart: ₹{max(ys):,.0f}.")
+
+
+def forex_page():
+    st.title("Forex (rupee currency contracts)")
+    st.warning("Learning page, not advice. Rules change: confirm in writing with your broker before any trade.")
+    st.subheader("What is allowed for an Indian resident")
+    st.markdown(
+        "- RBI's FAQ (updated 28 Aug 2024) says residents may trade **exchange-traded currency futures and options** "
+        "on **NSE, BSE or MSE** (or RBI-authorised platforms), through an authorised broker.\n"
+        "- For dollar-rupee style contracts the permitted purpose is written as **hedging exchange-rate risk**. "
+        "Pairs like EUR-USD have no purpose restriction. The FAQ does not mention position limits. "
+        "Ask your broker what is allowed for you.\n"
+        "- **Offshore forex apps and brokers are not allowed**, with penal action under FEMA, and the Liberalised "
+        "Remittance Scheme cannot be used to send margin abroad. RBI keeps an Alert List of unauthorised entities.\n"
+        "- Sources: [RBI FAQ](https://rbi.org.in/Scripts/FAQView.aspx?Id=146), "
+        "[Zerodha Varsity on the USD-INR contract](https://zerodha.com/varsity/chapter/the-usd-inr-pair/)")
+    st.subheader("What one USD-INR futures contract looks like")
+    st.caption("From Zerodha Varsity (page updated Feb 2026): one lot is $1,000, a tick is 0.25 paise "
+               "(₹2.50 per lot), margin about 2.25% to 2.5% of contract value (its example is from 2016, so check "
+               "today's margin with your broker).")
+    c1, c2 = st.columns(2)
+    rate = c1.number_input("Dollar-rupee rate now (type the real one)", min_value=1.0, value=90.0, step=0.5)
+    margin_pct = c2.number_input("Margin % (example, check with broker)", min_value=0.1, value=2.5, step=0.1)
+    value, margin = 1000 * rate, 1000 * rate * margin_pct / 100
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Contract value, 1 lot", f"₹{value:,.0f}")
+    m2.metric("Margin needed, 1 lot", f"₹{margin:,.0f}")
+    m3.metric("Gain or loss if rate moves ₹1", "₹1,000")
+    st.warning("Margin is only a deposit. A ₹1 move in the rate is ₹1,000 per lot, so losses can be many "
+               "times the margin.")
 
 
 # Update this list by hand after every new test (results come from HANDOFF.md).
@@ -213,6 +240,14 @@ IDEAS = [
 ]
 
 
+REVERSAL = [
+    ("Indian large stocks, list 1 (30)", "0.3%", "3 of 4", "Lookback 2 failed in half 2"),
+    ("Indian large stocks, list 2 (28 of 30 kept)", "0.2%", "3 of 4", "Lookback 2 failed in half 1"),
+    ("Indian mid-sized stocks (30)", "0.3%", "1 of 4", "Rejected"),
+    ("US large stocks (30)", "0.3%", "0 of 4", "Rejected"),
+]
+
+
 def strategy_lab():
     st.title("Strategy lab")
     st.caption("Every idea we tested, judged by rules written down before looking at results. "
@@ -221,6 +256,12 @@ def strategy_lab():
                "(the lists contain only today's survivors), 20% tax on short-term gains and fixed selling fees.")
     st.dataframe(pd.DataFrame(IDEAS, columns=["Idea", "What it does", "What we found", "Verdict"]),
                  hide_index=True, width="stretch")
+    st.subheader("Reversal: the record on four stock lists")
+    st.caption("A list counts as promising at 3 of 4 lookbacks (1 to 4 months). Same rules each time except the cost.")
+    st.dataframe(pd.DataFrame(REVERSAL, columns=["Stock list", "Cost", "Lookbacks passed", "Note"]),
+                 hide_index=True, width="stretch")
+    st.caption("Large Indian lists pass; mid-sized Indian and US stocks do not. The pass is likely helped by "
+               "survivorship bias, since every list holds only today's survivors.")
     st.caption("Next ideas to test: value and quality stocks, post-earnings drift, pairs, options selling.")
 
 
@@ -230,5 +271,6 @@ pages = [
     st.Page(paper_log, title="Paper log"),
     st.Page(strategy_lab, title="Strategy lab"),
     st.Page(options_calc, title="Options calculator"),
+    st.Page(forex_page, title="Forex"),
 ]
 st.navigation(pages).run()
