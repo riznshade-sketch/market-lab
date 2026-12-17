@@ -1,8 +1,10 @@
-"""market-lab app, step 3: a side menu with Overview, Picks, Paper log and Strategy lab pages.
+"""market-lab app, step 5: a side menu with Overview (with an update button), Picks, Paper log, Strategy lab and Options calculator pages.
 Run with:  streamlit run app.py
 It only reads market.db and cannot place orders. The old dashboard.py is unchanged.
 """
 import sqlite3
+import subprocess
+import sys
 from datetime import date
 
 import pandas as pd
@@ -21,9 +23,28 @@ def query(sql):
         conn.close()
 
 
+def update_data():
+    st.session_state["update_result"] = None
+    try:
+        r = subprocess.run([sys.executable, "collector.py"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=600)
+        st.session_state["update_result"] = (r.returncode == 0, (r.stdout + r.stderr).strip())
+    except Exception as e:  # e.g. timeout or collector.py not found
+        st.session_state["update_result"] = (False, str(e))
+
+
 def overview():
     st.title("Overview")
     st.caption("Is your data up to date? This page only reads your database and cannot place orders.")
+    st.button("Update prices now", on_click=update_data,
+              help="Runs 'python collector.py' for you. Best after 3:30 PM IST on a trading day. "
+                   "A run before the close saves a partly finished day; the next run fixes it.")
+    result = st.session_state.get("update_result")
+    if result:
+        ok, log = result
+        (st.success if ok else st.error)("Prices updated." if ok else "The update failed. Details below.")
+        with st.expander("What the collector printed"):
+            st.code(log or "(nothing)")
     try:
         s = query("""SELECT COUNT(*) AS n, COUNT(DISTINCT ticker) AS tickers,
                      MIN(date) AS first_date, MAX(date) AS last_date FROM prices""").iloc[0]
@@ -125,6 +146,53 @@ def picks():
                "prices, so a mid-month list is a preview, not an instruction.")
 
 
+# Lot sizes in force from 2025-12-30 (from HANDOFF.md research; check the NSE site before relying on them).
+LOT = {"Nifty 50": 65, "Bank Nifty": 30, "FinNifty": 60, "Midcap Select": 120}
+BUDGET = 1000
+BROKERAGE = 20  # Dhan, flat per order; taxes and other charges are NOT included
+
+
+def options_calc():
+    st.title("Options and futures calculator")
+    st.warning("Learning tool only, no prices are fetched and nothing is traded. In SEBI's FY26 study about 87.7% of "
+               "individual F&O traders lost money, and options caused about 92% of individual losses.")
+    kind = st.radio("What do you want to see?", ["Buy a call", "Buy a put", "Sell a call", "Sell a put", "Buy a future"],
+                    horizontal=True)
+    c1, c2, c3 = st.columns(3)
+    index = c1.selectbox("Index", list(LOT))
+    lot = LOT[index]
+    level = c2.number_input("Index level now", min_value=1.0, value=25000.0, step=100.0)
+    if kind == "Buy a future":
+        premium, strike = 0.0, level
+    else:
+        strike = c3.number_input("Strike price", min_value=1.0, value=float(round(level / 100) * 100), step=100.0)
+        premium = st.number_input("Premium (price per unit)", min_value=0.0, value=150.0, step=5.0,
+                                  help="Price quoted in the option chain. You pay or receive premium x lot size.")
+    sign = 1 if kind.startswith("Buy") else -1
+    xs = [level * (0.85 + 0.003 * i) for i in range(101)]
+    def pnl(x):
+        if kind == "Buy a future":
+            return (x - level) * lot
+        intrinsic = max(x - strike, 0) if "call" in kind else max(strike - x, 0)
+        return sign * (intrinsic - premium) * lot
+    ys = [pnl(x) - 2 * BROKERAGE for x in xs]  # one order to open, one to close
+    cost = premium * lot
+    m1, m2, m3 = st.columns(3)
+    m1.metric("One lot is", f"{lot} units")
+    m2.metric("Premium for one lot" if kind != "Buy a future" else "Contract value", f"₹{(cost if kind != 'Buy a future' else level * lot):,.0f}")
+    m3.metric("Your budget", f"₹{BUDGET:,}")
+    if kind.startswith("Buy") and kind != "Buy a future" and cost > BUDGET:
+        st.error(f"One lot costs ₹{cost:,.0f}, more than your ₹{BUDGET:,} budget. You cannot place this trade.")
+    elif kind.startswith("Sell") or kind == "Buy a future":
+        st.error("Selling options and trading futures need margin of lakhs of rupees, far above a ₹1,000 budget, "
+                 "and selling options can lose many times the premium received.")
+    st.line_chart(pd.DataFrame({"Index level at expiry": [round(x) for x in xs], "Profit or loss (₹)": ys}),
+                  x="Index level at expiry", y="Profit or loss (₹)")
+    st.caption(f"Profit or loss at expiry for one lot, after ₹{2 * BROKERAGE} brokerage for opening and closing. "
+               "STT, exchange fees, GST and tax are not included, so real results are lower. "
+               f"Worst case on this chart: ₹{min(ys):,.0f}. Best case on this chart: ₹{max(ys):,.0f}.")
+
+
 # Update this list by hand after every new test (results come from HANDOFF.md).
 IDEAS = [
     ("Moving-average crossover", "Buy when a short average of the price rises above a long one, sell when it falls below.",
@@ -159,5 +227,6 @@ pages = [
     st.Page(picks, title="Picks"),
     st.Page(paper_log, title="Paper log"),
     st.Page(strategy_lab, title="Strategy lab"),
+    st.Page(options_calc, title="Options calculator"),
 ]
 st.navigation(pages).run()
