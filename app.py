@@ -7,12 +7,67 @@ import subprocess
 import sys
 from datetime import date
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
 DB_FILE = "market.db"
 
 st.set_page_config(page_title="market-lab", layout="wide")
+
+# Ledger look: Source Serif titles over Streamlit's own Source Sans, hairlines, one muted green accent.
+ACCENT, LOSS, TEXT, MUTED, LINE = "#6fae8c", "#c0756a", "#e4e6e5", "#7f8583", "#2b2e30"
+STYLE = """
+@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@500&display=swap');
+.block-container { padding-top: 3.5rem; padding-bottom: 4rem; max-width: 1360px; }
+[data-testid="stHeading"] h1, [data-testid="stHeading"] h2, [data-testid="stHeading"] h3 {
+  font-family: 'Source Serif 4', Georgia, serif !important; font-weight: 500 !important; letter-spacing: 0 !important; }
+[data-testid="stHeading"] h1 { font-size: 2rem !important; line-height: 1.2 !important; padding-bottom: 12px !important;
+  margin-bottom: 8px; border-bottom: 3px double #3a3e41; }
+[data-testid="stHeading"] h3 { font-size: 1.25rem !important; }
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * { color: #8a908e !important; opacity: 1 !important; }
+[data-testid="stMarkdownContainer"] table { width: 100%; border-collapse: collapse; font-size: .9375rem; margin: 4px 0 8px; }
+[data-testid="stMarkdownContainer"] th { white-space: nowrap; text-align: left; font-weight: 400; color: #a2a7a5; background: #1a1c1e;
+  border: 0; border-bottom: 1px solid #2b2e30; padding: 10px 12px; }
+[data-testid="stMarkdownContainer"] td { border: 0; border-bottom: 1px solid #232628; padding: 10px 12px; vertical-align: top;
+  font-variant-numeric: tabular-nums; }
+[data-testid="stMetricLabel"] { color: #a2a7a5; font-size: .8125rem; }
+[data-testid="stMetricValue"] { font-weight: 400; font-size: 1.75rem; font-variant-numeric: tabular-nums; }
+[data-testid="stAlert"] { background: #1a1c1e; border: 1px solid #2b2e30; border-left-width: 3px; border-radius: 6px; }
+[data-testid="stAlert"] * { color: #c9cdcb !important; }
+[data-testid="stAlert"] svg { display: none; }
+[data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) { border-left-color: #6fae8c; }
+[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) { border-left-color: #b8975a; }
+[data-testid="stAlert"]:has([data-testid="stAlertContentError"]) { border-left-color: #c0756a; }
+[data-testid="stAlert"]:has([data-testid="stAlertContentInfo"]) { border-left-color: #5f6b73; }
+[data-testid="stSidebar"] { border-right: 1px solid #232628; }
+[data-testid="stSidebarNav"]::before { content: "market-lab"; display: block; padding: 20px 8px 12px;
+  font-family: 'Source Serif 4', Georgia, serif; font-weight: 500; font-size: 1.125rem; color: #e4e6e5; }
+[data-testid="stSidebarNavLink"] { border-radius: 6px; color: #a2a7a5; }
+[data-testid="stSidebarNavLink"][aria-current="page"] { background: #1d2022; box-shadow: inset 0 0 0 1px #2b2e30;
+  color: #e4e6e5; font-weight: 500; }
+"""
+st.markdown(f"<style>{STYLE}</style>", unsafe_allow_html=True)
+
+
+def nice_date(x):
+    t = pd.Timestamp(x)
+    return f"{t.day} {t:%b %Y}"
+
+
+def md_table(headers, rows, right=()):
+    """Plain-text table that wraps long text (st.dataframe cannot wrap)."""
+    sep = " | ".join("---:" if i in right else "---" for i in range(len(headers)))
+    lines = ["| " + " | ".join(headers) + " |", "| " + sep + " |"]
+    lines += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+    st.markdown("\n".join(lines))
+
+
+def num_col(label=None):
+    try:
+        return st.column_config.NumberColumn(label, format="localized")
+    except Exception:  # older Streamlit without "localized"
+        return st.column_config.NumberColumn(label)
 
 
 def query(sql):
@@ -35,14 +90,14 @@ def update_data():
 
 def overview():
     st.title("Overview")
-    st.caption("Is your data up to date? This page only reads your database and cannot place orders.")
-    st.button("Update prices now", on_click=update_data,
+    st.caption("Price data and collector history")
+    st.button("Update prices now", on_click=update_data, type="primary",
               help="Runs 'python collector.py' for you. Best after 3:30 PM IST on a trading day. "
                    "A run before the close saves a partly finished day; the next run fixes it.")
     result = st.session_state.get("update_result")
     if result:
         ok, log = result
-        (st.success if ok else st.error)("Prices updated." if ok else "The update failed. Details below.")
+        (st.success if ok else st.error)("Prices updated" if ok else "The update failed, details below")
         with st.expander("What the collector printed"):
             st.code(log or "(nothing)")
     try:
@@ -60,33 +115,38 @@ def overview():
     last = pd.to_datetime(s["last_date"]).date()
     age = (date.today() - last).days
     if age <= 3:
-        st.success(f"Your data is up to date. The newest prices are from {last}.")
+        st.success(f"Prices are up to date, as of {nice_date(last)}")
     else:
-        st.warning(f"Your data is {age} days old (newest prices: {last}). "
-                   "After 3:30 PM IST on a trading day, run 'python collector.py' in the terminal.")
+        st.warning(f"Prices are {age} days old, newest {nice_date(last)}. "
+                   "After 3:30 PM IST on a trading day, click Update prices now.")
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Stocks tracked", int(s["tickers"]), help="How many companies are in your watch list.")
-    c2.metric("Price rows saved", f"{int(s['n']):,}", help="One row is one stock on one day.")
-    c3.metric("History", f"{s['first_date']} to {s['last_date']}", help="First and last day stored.")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Stocks tracked", int(s["tickers"]))
+    c2.metric("Price rows saved", f"{int(s['n']):,}")
+    c3.metric("First day", nice_date(s["first_date"]))
+    c4.metric("Latest day", nice_date(s["last_date"]))
 
     behind = per[per["latest"] != per["latest"].max()]
     if len(behind):
         st.warning("These stocks are behind the others: " + ", ".join(behind["ticker"]))
     else:
-        st.write("All stocks have prices up to the same day.")
+        st.caption("All stocks have prices up to the same day")
 
     st.subheader("Recent collector runs")
-    st.caption("Each time you run 'python collector.py', one line is added here.")
+    st.caption("One line is added each time the collector runs")
     runs = runs.rename(columns={"run_time": "When", "tickers_ok": "Stocks OK",
                                 "tickers_failed": "Failed", "rows_written": "Rows written"})
-    st.dataframe(runs, hide_index=True, width="stretch")
+    runs["When"] = [f"{nice_date(t)}, {pd.Timestamp(t):%H:%M}" for t in runs["When"]]
     if len(runs) and runs["Failed"].iloc[0]:
         st.warning("The latest run had failures: " + runs["Failed"].iloc[0])
+    if not runs["Failed"].astype(bool).any():
+        runs = runs.drop(columns="Failed")
+    st.dataframe(runs, hide_index=True, width="stretch", column_config={"Rows written": num_col()})
 
     with st.expander("Details for each stock"):
+        per["latest"] = per["latest"].map(nice_date)
         st.dataframe(per.rename(columns={"ticker": "Stock", "rows_stored": "Rows", "latest": "Latest day"}),
-                     hide_index=True, width="stretch")
+                     hide_index=True, width="stretch", column_config={"Rows": num_col()})
 
 
 def wide_prices():
@@ -113,15 +173,16 @@ def paper_log():
         entry = pd.Timestamp(g["entry_date"].iloc[0])
         late = (pd.Timestamp(g["recorded_at"].iloc[0][:10]) - entry).days > 3
         row = {"Month": sm, "Picks": ", ".join(g["ticker"].str.replace(".NS", "", regex=False)),
-               "Bought": g["entry_date"].iloc[0], "Status": "Still open", "Picks %": None, "All stocks %": None,
+               "Bought": nice_date(g["entry_date"].iloc[0]), "Status": "Still open", "Picks %": "-", "All stocks %": "-",
                "Note": "Recorded late: only proves the script runs" if late else ""}
         if not g["exit_price"].isna().any():
             exit_ = pd.Timestamp(g["exit_date"].iloc[0])
-            row.update({"Status": f"Sold {g['exit_date'].iloc[0]}",
-                        "Picks %": round(((g["exit_price"] / g["entry_price"] - 1).mean()) * 100, 1),
-                        "All stocks %": round(((wide.loc[exit_] / wide.loc[entry] - 1).dropna().mean()) * 100, 1)})
+            row.update({"Status": f"Sold {nice_date(g['exit_date'].iloc[0])}",
+                        "Picks %": f"{((g['exit_price'] / g['entry_price'] - 1).mean()) * 100:+.1f}",
+                        "All stocks %": f"{((wide.loc[exit_] / wide.loc[entry] - 1).dropna().mean()) * 100:+.1f}"})
         rows.append(row)
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    keep = lambda v, i: str(v).replace(" ", "\u00a0").replace("-", "\u2011") if i in (0, 2, 3) else v  # no line breaks inside short cells
+    md_table(list(rows[0]), [[keep(v, i) for i, v in enumerate(r.values())] for r in rows], right=(4, 5))
     st.caption("Before costs and tax. 'All stocks' is an equal mix of the whole watch list, the fair comparison. "
                "A few months say very little about whether an idea works.")
 
@@ -149,6 +210,31 @@ def picks():
 # Lot sizes in force from 2025-12-30 (from HANDOFF.md research; check the NSE site before relying on them).
 LOT = {"Nifty 50": 65, "Bank Nifty": 30, "FinNifty": 60, "Midcap Select": 120}
 BROKERAGE = 20  # Dhan, flat per order; taxes and other charges are NOT included
+
+
+def payoff_chart(xs, ys):
+    df = pd.DataFrame({"x": [round(x) for x in xs], "pnl": ys})
+    df["gain"], df["loss"] = df["pnl"].clip(lower=0), df["pnl"].clip(upper=0)
+    base = alt.Chart(df).encode(x=alt.X("x:Q", title="Index level at expiry", scale=alt.Scale(zero=False)))
+    layers = [
+        base.mark_area(color=ACCENT, opacity=0.2).encode(y=alt.Y("gain:Q", title="Profit or loss (₹)")),
+        base.mark_area(color=LOSS, opacity=0.2).encode(y="loss:Q"),
+        base.mark_line(color=TEXT, strokeWidth=1.5).encode(y="pnl:Q"),
+        alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=MUTED, strokeWidth=1).encode(y="y:Q"),
+    ]
+    for i in range(len(ys) - 1):  # first point where profit turns into loss or the other way
+        if ys[i] * ys[i + 1] < 0:
+            be = xs[i] - ys[i] * (xs[i + 1] - xs[i]) / (ys[i + 1] - ys[i])
+            mark = pd.DataFrame({"x": [be], "label": [f"Break-even {be:,.0f}"]})
+            layers += [alt.Chart(mark).mark_rule(color=MUTED, strokeDash=[3, 3]).encode(x="x:Q"),
+                       alt.Chart(mark).mark_text(color=MUTED, align="left", dx=6, dy=-8, baseline="bottom")
+                       .encode(x="x:Q", y=alt.value(14), text="label:N")]
+            break
+    chart = (alt.layer(*layers).properties(height=320)
+             .configure_axis(gridColor=LINE, domain=False, tickColor=LINE, labelColor=MUTED, titleColor=MUTED,
+                             titleFontWeight="normal", titlePadding=10)
+             .configure_axisX(grid=False).configure_view(stroke=None))
+    st.altair_chart(chart, theme=None, width="stretch")
 
 
 def options_calc():
@@ -183,8 +269,7 @@ def options_calc():
     if kind.startswith("Sell") or kind == "Buy a future":
         st.error("Selling options and trading futures need margin of lakhs of rupees, "
                  "and selling options can lose many times the premium received.")
-    st.line_chart(pd.DataFrame({"Index level at expiry": [round(x) for x in xs], "Profit or loss (₹)": ys}),
-                  x="Index level at expiry", y="Profit or loss (₹)")
+    payoff_chart(xs, ys)
     st.caption(f"Profit or loss at expiry for one lot, after ₹{2 * BROKERAGE} brokerage for opening and closing. "
                "STT, exchange fees, GST and tax are not included, so real results are lower. "
                f"Worst case on this chart: ₹{min(ys):,.0f}. Best case on this chart: ₹{max(ys):,.0f}.")
@@ -250,16 +335,14 @@ REVERSAL = [
 
 def strategy_lab():
     st.title("Strategy lab")
-    st.caption("Every idea we tested, judged by rules written down before looking at results. "
-               "Rejected ideas are useful results: they tell us what not to risk money on.")
+    st.caption("Every idea tested, judged by rules fixed before looking at results. "
+               "A rejected idea is a result too: it shows what not to risk money on.")
     st.warning("No idea is ready for real money. Reversal is still affected by survivorship bias "
                "(the lists contain only today's survivors), 20% tax on short-term gains and fixed selling fees.")
-    st.dataframe(pd.DataFrame(IDEAS, columns=["Idea", "What it does", "What we found", "Verdict"]),
-                 hide_index=True, width="stretch")
+    md_table(["Idea", "What it does", "What we found", "Verdict"], IDEAS)
     st.subheader("Reversal: the record on four stock lists")
     st.caption("A list counts as promising at 3 of 4 lookbacks (1 to 4 months). Same rules each time except the cost.")
-    st.dataframe(pd.DataFrame(REVERSAL, columns=["Stock list", "Cost", "Lookbacks passed", "Note"]),
-                 hide_index=True, width="stretch")
+    md_table(["Stock list", "Cost", "Lookbacks passed", "Note"], REVERSAL)
     st.caption("Large Indian lists pass; mid-sized Indian and US stocks do not. The pass is likely helped by "
                "survivorship bias, since every list holds only today's survivors.")
     st.caption("Next ideas to test: value and quality stocks, post-earnings drift, pairs, options selling.")
